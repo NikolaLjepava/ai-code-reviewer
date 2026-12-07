@@ -1,6 +1,10 @@
 import { jest } from "@jest/globals";
 
 import type { WindowsProcess } from "../../src/testing/windows-process.snapshot.js";
+import {
+  getProcessTree,
+  getSurvivingProcesses,
+} from "../../src/testing/windows-process.snapshot.js";
 
 const mockExecFileAsync = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 
@@ -15,21 +19,8 @@ jest.unstable_mockModule(
   "../../src/testing/windows-process.snapshot.js",
   () => ({
     getWindowsProcessSnapshot: mockGetWindowsProcessSnapshot,
-
-    getProcessTree: (pid: number, processes: WindowsProcess[]) =>
-      processes.filter((process) => process.processId === pid),
-
-    getSurvivingProcesses: (
-      original: WindowsProcess[],
-      current: WindowsProcess[],
-    ) =>
-      original.filter((process) =>
-        current.some(
-          (candidate) =>
-            candidate.processId === process.processId &&
-            candidate.creationDate === process.creationDate,
-        ),
-      ),
+    getProcessTree,
+    getSurvivingProcesses,
   }),
 );
 
@@ -151,5 +142,68 @@ describe("Windows Process Termination", () => {
       message: "Could not verify Windows process termination",
       errors: [terminationError, verificationError],
     });
+  });
+  it("should recover when the root and all descendants have exited", async () => {
+    const childProcess: WindowsProcess = {
+      processId: 1001,
+      parentProcessId: 1000,
+      creationDate: "2026-12-02T10:01:00.0000000Z",
+    };
+
+    mockGetWindowsProcessSnapshot
+      .mockResolvedValueOnce([rootProcess, childProcess])
+      .mockResolvedValueOnce([]);
+
+    mockExecFileAsync.mockRejectedValueOnce(
+      Object.assign(new Error("Taskkill failed"), {
+        code: 128,
+      }),
+    );
+
+    await expect(terminateProcessTree(1000)).resolves.toBeUndefined();
+  });
+
+  it("should reject when a descendant survives after the root exits", async () => {
+    const childProcess: WindowsProcess = {
+      processId: 1001,
+      parentProcessId: 1000,
+      creationDate: "2026-12-02T10:01:00.0000000Z",
+    };
+
+    mockGetWindowsProcessSnapshot
+      .mockResolvedValueOnce([rootProcess, childProcess])
+      .mockResolvedValueOnce([childProcess]);
+
+    const error = Object.assign(new Error("Taskkill failed"), { code: 128 });
+
+    mockExecFileAsync.mockRejectedValueOnce(error);
+
+    await expect(terminateProcessTree(1000)).rejects.toBe(error);
+  });
+
+  it("should not mistake a reused descendant PID for a surviving process", async () => {
+    const childProcess: WindowsProcess = {
+      processId: 1001,
+      parentProcessId: 1000,
+      creationDate: "2026-12-02T10:01:00.0000000Z",
+    };
+
+    const unrelatedProcess: WindowsProcess = {
+      processId: 1001,
+      parentProcessId: 800,
+      creationDate: "2026-12-02T10:05:00.0000000Z",
+    };
+
+    mockGetWindowsProcessSnapshot
+      .mockResolvedValueOnce([rootProcess, childProcess])
+      .mockResolvedValueOnce([unrelatedProcess]);
+
+    mockExecFileAsync.mockRejectedValueOnce(
+      Object.assign(new Error("Taskkill failed"), {
+        code: 128,
+      }),
+    );
+
+    await expect(terminateProcessTree(1000)).resolves.toBeUndefined();
   });
 });
