@@ -33,7 +33,7 @@ export function runTests(options: TestRunOptions): Promise<TestRunResult> {
     let settled = false;
     let terminationPromise: Promise<void> | undefined;
 
-    // npm.cmd is required for Windows when shell execution is disabled.
+    // Resolve the npm CLI entry point for cross-platform execution.
     const npmCliPath = resolveNpmCliPath();
 
     const child = spawn(process.execPath, [npmCliPath, "test"], {
